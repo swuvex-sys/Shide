@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>For Shide ♥</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#050002}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Digital bouquet made of the words shide and I love you"></canvas>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const PHRASE = 'I love you shide ';
+let W, H, DPR, S;
+
+function resize(){
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  S = Math.min(W / 570, H / 880);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- glyph atlas ---------- */
+const COLORS = [
+  '#8c0c3c','#b80f50','#e01662','#ff2474','#ff4a8d','#ff70a6','#ff98c0','#ffc4da', // 0-7 pink
+  '#0f3d2a','#1c6142','#2f8a60',                                                   // 8-10 green
+  '#77706f','#a8a1a0','#d6d0d0','#ffffff'                                          // 11-14 silver
+];
+const CELL = 40, chars = [...new Set(PHRASE)];
+const atlas = document.createElement('canvas');
+atlas.width = CELL * chars.length; atlas.height = CELL * COLORS.length;
+{
+  const a = atlas.getContext('2d');
+  a.font = 'bold 34px ui-monospace, Menlo, Consolas, monospace';
+  a.textAlign = 'center'; a.textBaseline = 'middle';
+  COLORS.forEach((c, j) => { a.fillStyle = c; chars.forEach((ch, i) => a.fillText(ch, i*CELL+CELL/2, j*CELL+CELL/2)); });
+}
+const CI = Object.fromEntries(chars.map((c, i) => [c, i]));
+
+/* ---------- helpers ---------- */
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x;
+const ease = x => { x = clamp(x); return x*x*(3-2*x); };
+const add = (a,b,k=1) => [a[0]+b[0]*k, a[1]+b[1]*k, a[2]+b[2]*k];
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x/l); };
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+
+/* A curve filled with letters that spell the phrase in order */
+let ti = 0;
+function textLine(fn, step, color, size, out = []){
+  let prev = fn(0), acc = step;
+  for (let i = 1; i <= 80; i++){
+    const p = fn(i/80);
+    acc += Math.hypot(p[0]-prev[0], p[1]-prev[1], p[2]-prev[2]);
+    prev = p;
+    while (acc >= step){
+      acc -= step;
+      const ch = PHRASE[ti++ % PHRASE.length];
+      if (ch !== ' ') out.push({p, ch: CI[ch], c: typeof color === 'function' ? color(i/80) : color, s: size});
+    }
+  }
+  return out;
+}
+
+/* ---------- roses ---------- */
+function makeRose(center, normal, R, start){
+  const n = norm(normal), e1 = norm(cross(n, [0,0,1])), e2 = cross(e1, n);
+  const petals = [];
+  // count, radius, height, width(rad), color base
+  const rings = [[5,1.00,.08,1.3,5],[5,.80,.24,1.3,4],[4,.61,.40,1.6,4],[4,.43,.52,1.8,3],[3,.27,.60,2.3,3],[3,.13,.62,2.6,2]];
+  rings.forEach(([count, rr, hh, wid, col], k) => {
+    for (let q = 0; q < count; q++){
+      const a0 = q/count*Math.PI*2 + k*.73 + rnd()*.2;
+      const at = (u, v, open) => {
+        const ang = a0 + u*wid/2 * (0.55 + .45*v);
+        const tip = v * (1 - .2*u*u*u*u);
+        const r = R*rr*(.25 + .75*tip) * (.3 + .7*open);
+        const lift = R*1.25*(hh*Math.pow(tip,.6) + (1-open)*.55*tip - (k<2 ? .16*tip*tip*tip : 0) - k*.0) + R*.025*Math.sin(u*7+q)*v;
+        return add(add(add(center, e1, Math.cos(ang)*r), e2, Math.sin(ang)*r), n, lift);
+      };
+      petals.push({k, col, at});
+    }
+  });
+  return {center, n, R, start, petals, cache: null, open: -1};
+}
+
+function buildRose(rose, open){
+  rose.open = open;
+  const saved = ti;
+  rose.cache = rose.petals.map((pt, idx) => {
+    ti = idx * 3;
+    const {at, col, k} = pt, dots = [];
+    const rows = k < 2 ? 6 : 5;
+    const size = rose.R * .068;
+    for (let r = 0; r < rows; r++){
+      const v = .46 + .54 * r/(rows-1);
+      const edge = r === rows-1;
+      const flip = at(1,v,open)[0] < at(-1,v,open)[0] ? -1 : 1;   // keeps words readable left to right
+      textLine(t => at((t*2-1)*flip, v, open), size*.8,
+        edge ? Math.min(7, col+3) : Math.max(0, col - 4 + Math.round(4*r/(rows-1))), size*(edge ? 1.12 : 1), dots);
+    }
+    const hull = [];
+    for (let i = 0; i <= 8; i++) hull.push(at(i/4-1, 1, open));
+    for (let i = 8; i >= 0; i--) hull.push(at(i/4-1, .12, open));
+    return {dots, hull, fill: k < 2 ? '#3a041b' : '#59052a'};
+  });
+  ti = saved;
+}
+
+const roses = [
+  makeRose([0,120,70],    [0,.88,.48],   112, 0),
+  makeRose([-118,150,0],  [-.45,.85,.3], 82, 3.8),
+  makeRose([122,152,-6],  [.45,.85,.3],  82, 4.8),
+  makeRose([-30,205,-55], [-.1,.9,.35],   80, 5.8),
+  makeRose([62,212,-62],  [.2,.9,.35],    76, 6.6),
+  makeRose([-138,82,10],  [-.6,.6,.45],  66, 7.4),
+  makeRose([136,78,14],   [.6,.6,.45],   68, 8.1),
+  makeRose([-8,38,105],   [-.1,.8,.55],  72, 8.9)
+];
+
+/* ---------- greenery, wrap, ribbon ---------- */
+const knot = [0,-150,45];
+const back = [], front = [];
+// stems
+for (let i = 0; i < 17; i++){
+  const tx = (i-8)*19 + rnd()*10, ty = 60 + rnd()*70, tz = rnd()*70-35;
+  textLine(t => [knot[0] + tx*t, knot[1] + (ty-knot[1])*t, knot[2]*(1-t) + tz*t], 8, 8 + i%3, 8, back);
+}
+// leaves around the dome
+for (let i = 0; i < 46; i++){
+  const a = i/46*Math.PI*2, rr = .82 + rnd()*.28;
+  const cx = Math.cos(a)*205*rr, cy = 110 + Math.sin(a)*155*rr, cz = -60 + rnd()*50;
+  for (let q = 0; q < 4; q++){
+    const rad = 17 - q*4;
+    textLine(t => [cx + Math.cos(t*6.283)*rad, cy + Math.sin(t*6.283)*rad*.85, cz], 6.5, 8 + (i+q)%3, 7, back);
+  }
+}
+// baby's breath
+for (let i = 0; i < 420; i++){
+  const a = rnd()*6.283, r = Math.sqrt(rnd());
+  back.push({p:[Math.cos(a)*200*r, 115+Math.sin(a)*150*r, -45+rnd()*30], ch: CI['o'], c: rnd()<.5 ? 6 : 12, s: 4 + rnd()*3});
+}
+// upper paper cone
+for (let i = 0; i <= 46; i++){
+  const x = (i/46)*2 - 1;
+  const top = [x*215, 40 + 45*x*x + rnd()*14, 40 - 70*x*x];
+  textLine(t => [knot[0] + (top[0]-knot[0])*Math.pow(t,.85), knot[1] + (top[1]-knot[1])*Math.pow(t,1.25), knot[2] + (top[2]-knot[2])*t],
+    7.6, t => t > .82 ? 13 : (i%4 ? 11 : 12), 7.4, front);
+}
+// handle below the knot
+for (let i = 0; i <= 17; i++){
+  const x = (i/17)*2 - 1;
+  textLine(t => [x*(17 + 46*t), -158 - 180*t, 45 + 14*(1-x*x)], 7.4, i%3 ? 11 : 12, 7.6, front);
+}
+// ribbon: two loops and two tails
+const bow = [];
+const band = fn => { for (let w = -2; w <= 2; w++) textLine(t => { const p = fn(t); return [p[0], p[1] + w*4.4, p[2]]; }, 6.6, Math.abs(w) === 2 ? 14 : 13, 7.6, bow); };
+[-1,1].forEach(d => {
+  band(t => { const a = t*Math.PI*2, m = Math.sin(a/2); return [d*m*108, -150 + Math.sin(a)*30*(.4+m) + m*8, 68 + Math.sin(a)*8]; });
+  band(t => [d*(8 + 78*t + 8*Math.sin(t*3)), -155 - 150*t, 72]);
+});
+for (let r = 3; r <= 15; r += 4) textLine(t => [Math.cos(t*6.283)*r, -151 + Math.sin(t*6.283)*r*.8, 80], 5.5, 14, 7.5, bow);
+
+/* ---------- petals in the air ---------- */
+const flying = Array.from({length: 34}, () => ({x: rnd(), y: rnd(), v: .018 + rnd()*.035, s: 5 + rnd()*9, ph: rnd()*6.3}));
+const stars = Array.from({length: 70}, () => [rnd(), rnd(), rnd()]);
+
+/* ---------- camera ---------- */
+let cam;
+function project(p){
+  const x = p[0], y = p[1] - cam.ty, z = p[2];
+  const x1 = x*cam.cy + z*cam.sy, z1 = -x*cam.sy + z*cam.cy;
+  const y2 = y*cam.cp - z1*cam.sp, z2 = y*cam.sp + z1*cam.cp;
+  const k = 1100 / (1100 - z2) * cam.zoom;
+  return [cam.ox + x1*k, cam.oy - y2*k, z2, k];
+}
+function glyph(d, q){
+  const size = d.s * q[3] * 1.45;
+  if (q[0] < -size || q[0] > W+size || q[1] < -size || q[1] > H+size) return;
+  g.drawImage(atlas, d.ch*CELL, d.c*CELL, CELL, CELL, q[0]-size/2, q[1]-size/2, size, size);
+}
+const drawDots = (list, alpha) => { if (alpha <= 0) return; g.globalAlpha = alpha; for (const d of list) glyph(d, project(d.p)); g.globalAlpha = 1; };
+
+function caption(text, y, alpha){
+  g.globalAlpha = clamp(alpha);
+  g.font = `${Math.max(14, 19*S)}px ui-monospace, Menlo, Consolas, monospace`;
+  g.textAlign = 'center'; g.fillStyle = '#e9d8de';
+  g.fillText(text, W/2, y);
+  g.globalAlpha = 1;
+}
+
+function tag(alpha){
+  if (alpha <= 0) return;
+  const a = project([14,-156,82]), b = project([92,-222 + Math.sin(performance.now()/700)*3, 90]), k = b[3];
+  g.globalAlpha = alpha;
+  g.strokeStyle = '#bbaab0'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(a[0], a[1]); g.quadraticCurveTo(b[0]-30*k, a[1]+20*k, b[0], b[1]); g.stroke();
+  g.save(); g.translate(b[0], b[1]); g.rotate(.3); g.scale(k, k);
+  g.fillStyle = '#1b0a12'; g.strokeStyle = '#e7c4d2'; g.lineWidth = 1.6;
+  g.beginPath(); g.rect(-6, -18, 108, 36); g.fill(); g.stroke();
+  g.fillStyle = '#ffe6ef'; g.font = '15px ui-monospace, Menlo, Consolas, monospace';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('for shide', 49, 1);
+  g.restore(); g.globalAlpha = 1;
+}
+
+/* ---------- loop ---------- */
+let t0 = performance.now();
+cv.addEventListener('click', () => t0 = performance.now());
+
+function frame(now){
+  const t = (now - t0) / 1000;
+  const out = ease((t - .9) / 2.6);
+  const pitch = .16;
+  cam = {
+    zoom: S * (2.25 - 1.25*out), ty: 135 - 130*out,
+    cy: Math.cos(Math.sin(t*.45)*.17), sy: Math.sin(Math.sin(t*.45)*.17),
+    cp: Math.cos(pitch), sp: Math.sin(pitch), ox: W/2, oy: H*.5
+  };
+  const glow = ease((t - 10.5) / 1.6);
+
+  g.setTransform(DPR,0,0,DPR,0,0);
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#050002'; g.fillRect(0,0,W,H);
+  const c = project([0,110,0]);
+  const bg = g.createRadialGradient(c[0], c[1], 0, c[0], c[1], 430*S);
+  bg.addColorStop(0, `rgba(120,10,55,${.34 + .22*glow})`); bg.addColorStop(1, 'rgba(120,10,55,0)');
+  g.fillStyle = bg; g.fillRect(0,0,W,H);
+  g.fillStyle = '#ff9fc2';
+  for (const [x,y,p] of stars){ g.globalAlpha = .15 + .25*Math.sin(t*2 + p*9)**2; g.fillRect(x*W, y*H, 1.5, 1.5); }
+  g.globalAlpha = 1;
+
+  drawDots(back, ease((t-1)/2));
+  drawDots(front, ease((t-1.2)/2) * .9);
+
+  // roses, sorted back to front, then each petal back to front
+  const visible = [];
+  for (const r of roses){
+    const grow = ease((t - r.start) / 2);
+    if (r.start && t < r.start) continue;
+    const open = r.start ? Math.round(grow*30)/30 : 1;
+    if (r.open !== open) buildRose(r, open);
+    visible.push({r, z: project(add(r.center, r.n, r.R*.3))[2], a: r.start ? clamp((t - r.start)*2) : 1});
+  }
+  visible.sort((a,b) => a.z - b.z);
+  for (const {r, a} of visible){
+    const list = r.cache.map(pt => {
+      const hull = pt.hull.map(project);
+      return {pt, hull, z: hull.reduce((s,q) => s+q[2], 0)/hull.length};
+    }).sort((a,b) => a.z - b.z);
+    for (const {pt, hull} of list){
+      g.globalAlpha = .93*a; g.fillStyle = pt.fill;
+      g.beginPath(); hull.forEach((q,i) => i ? g.lineTo(q[0],q[1]) : g.moveTo(q[0],q[1])); g.fill();
+      g.strokeStyle = '#ff5c9a'; g.lineWidth = 1.2*hull[0][3];
+      g.beginPath(); hull.slice(0,9).forEach((q,i) => i ? g.lineTo(q[0],q[1]) : g.moveTo(q[0],q[1])); g.stroke();
+      g.globalAlpha = a;
+      for (const d of pt.dots) glyph(d, project(d.p));
+    }
+    g.globalAlpha = 1;
+  }
+
+  drawDots(bow, ease((t-1.8)/1.5));
+  tag(ease((t-2.6)/1));
+
+  g.globalCompositeOperation = 'lighter';
+  if (glow > 0){
+    for (const [p, rad, col] of [[[0,125,80], 230, '255,60,140'], [[0,-160,70], 150, '190,180,185']]){
+      const q = project(p), rr = rad*q[3];
+      const gr = g.createRadialGradient(q[0], q[1], 0, q[0], q[1], rr);
+      gr.addColorStop(0, `rgba(${col},${glow*(.2 + .04*Math.sin(t*2.4))})`); gr.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = gr; g.fillRect(q[0]-rr, q[1]-rr, rr*2, rr*2);
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+
+  for (const f of flying){
+    const x = f.x*W + Math.sin(t*.8 + f.ph)*22, y = ((f.y + t*f.v) % 1.1 - .05) * H;
+    g.save(); g.translate(x,y); g.rotate(f.ph + t*.7); g.scale(1, .35 + .6*Math.abs(Math.sin(t + f.ph)));
+    g.globalAlpha = .7; g.fillStyle = f.s > 10 ? '#ff4a8d' : '#b80f50';
+    const s = f.s * Math.max(S, .7);
+    g.beginPath(); g.moveTo(0,-s); g.bezierCurveTo(s,-s*.7, s*.8,s*.6, 0,s); g.bezierCurveTo(-s*.8,s*.6, -s,-s*.7, 0,-s); g.fill();
+    g.restore();
+  }
+  g.globalAlpha = 1;
+
+  caption("Real flowers die. These don't.", Math.max(48, H*.08), Math.min((t-2.2), (7-t)));
+  if (t > 11){
+    const msg = 'Yours, forever.', n = Math.floor((t-11)*9);
+    caption(n > msg.length ? msg + ' ♥' : msg.slice(0, n) + '|', H - Math.max(34, H*.055), 1);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
